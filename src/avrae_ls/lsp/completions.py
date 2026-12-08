@@ -55,7 +55,7 @@ def gather_suggestions(
             )
         )
 
-    vars_map = {} if treat_as_module else ctx_data.vars.to_initial_names()
+    vars_map = {} if treat_as_module else ctx_data.initial_names()
     for name in vars_map:
         suggestions.append(Suggestion(name=name, kind=types.CompletionItemKind.Variable, detail="var"))
 
@@ -252,7 +252,7 @@ def hover_for_position(
         contents = f"```avrae\n{sig.label}\n```\n\n{sig.doc}"
         return types.Hover(contents=types.MarkupContent(kind=types.MarkupKind.Markdown, value=contents))
 
-    vars_map = {} if treat_as_module else ctx_data.vars.to_initial_names()
+    vars_map = {} if treat_as_module else ctx_data.initial_names()
     if word in vars_map:
         return _format_binding_hover(word, vars_map[word], "var")
 

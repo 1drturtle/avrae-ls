@@ -439,7 +439,6 @@ async def run_alias(server: AvraeLanguageServer, *args: Any):
         "character": ctx_data.character,
         "combat": ctx_data.combat,
         "vars": {
-            "cvars": dict(ctx_data.vars.cvars),
             "uvars": dict(ctx_data.vars.uvars),
             "svars": dict(ctx_data.vars.svars),
             "gvars": dict(ctx_data.vars.gvars),

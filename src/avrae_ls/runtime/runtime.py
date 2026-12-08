@@ -22,7 +22,7 @@ import httpx
 from draconic.interpreter import _Break, _Continue, _Return
 
 from avrae_ls.runtime.context import ContextData, GVarResolver, gvar_value
-from avrae_ls.config import AvraeServiceConfig, VarSources
+from avrae_ls.config import AvraeServiceConfig
 from avrae_ls.runtime.api import AliasContextAPI, CharacterAPI, SimpleCombat, SimpleRollResult
 from avrae_ls.runtime import argparser as avrae_argparser
 from avrae_ls.runtime.errors import attach_runtime_error_context
@@ -389,7 +389,7 @@ class MockExecutor:
             "signature",
             "verify_signature",
         }
-        variable_names = set() if treat_as_module else set(ctx_data.vars.to_initial_names())
+        variable_names = set() if treat_as_module else set(ctx_data.initial_names())
         return builtin_names | runtime_names | variable_names
 
     def create_session(
@@ -410,7 +410,7 @@ class MockExecutor:
             if not ctx_data.character:
                 raise FunctionRequiresCharacter()
             if runtime_character is None and interp is not None:
-                runtime_character = _RuntimeCharacter(ctx_data.character, ctx_data.vars, interp)
+                runtime_character = _RuntimeCharacter(ctx_data.character, interp)
             if runtime_character is None:
                 runtime_character = CharacterAPI(ctx_data.character)
             return runtime_character  # type: ignore[return-value]
@@ -433,7 +433,7 @@ class MockExecutor:
         max_loops = instruction_budget.remaining_loop_hard_limit if instruction_budget else AVRAE_LOOP_LIMIT
         interpreter = draconic.DraconicInterpreter(
             builtins=builtins,
-            initial_names=ctx_data.vars.to_initial_names(),
+            initial_names=ctx_data.initial_names(),
             config=draconic.DraconicConfig(max_statements=max_statements, max_loops=max_loops),
         )
         interpreter_ref["interpreter"] = interpreter
@@ -855,15 +855,13 @@ class MockExecutor:
 class _RuntimeCharacter(CharacterAPI):
     """Character wrapper that keeps mock runtime bindings in sync with cvar mutations."""
 
-    def __init__(self, data: Dict[str, Any], var_store: VarSources, interpreter: draconic.DraconicInterpreter):
+    def __init__(self, data: Dict[str, Any], interpreter: draconic.DraconicInterpreter):
         super().__init__(data)
-        self._var_store = var_store
         self._interpreter = interpreter
 
     def set_cvar(self, name: str, val: Any) -> Any:
         bound_val = super().set_cvar(name, val)
         key = str(name)
-        self._var_store.cvars[key] = bound_val
         try:
             # Mirror Avrae behavior: new cvars are available as locals immediately.
             self._interpreter._names[key] = bound_val  # type: ignore[attr-defined]
@@ -873,8 +871,8 @@ class _RuntimeCharacter(CharacterAPI):
 
     def set_cvar_nx(self, name: str, val: Any) -> Any:
         key = str(name)
-        if key in self._var_store.cvars:
-            return self._var_store.cvars[key]
+        if key in self.cvars:
+            return self.cvars[key]
         return self.set_cvar(key, val)
 
     # delete_cvar intentionally does not unbind runtime names, matching Avrae's docs.

@@ -5,9 +5,6 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "cvars": {
-      "$ref": "#/definitions/variableMap"
-    },
     "uvars": {
       "$ref": "#/definitions/variableMap"
     },

@@ -63,13 +63,13 @@ Language Server Protocol (LSP) implementation targeting Avrae-style draconic ali
 - Optional second `---` section can carry metadata:
   ``` 
   name: critical-hit
-  vars:
-    cvars:
-      hp: 12
   character:
     name: Tester
+    max_hp: 12
+    cvars:
+      familiar: owl
   ```
-  `name` is a label for reporting, `vars` are merged into cvars/uvars/svars/gvars, and `character` keys are deep-merged into the mock character.
+  `name` is a label for reporting, `vars` are merged into uvars/svars/gvars, and `character` keys are deep-merged into the mock character.
 - Gvar tests compare the direct execution result of the test body, not alias preview/embed output.
 
 ## Config variable substitution

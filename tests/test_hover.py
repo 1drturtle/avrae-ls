@@ -4,13 +4,13 @@ import pytest
 
 from avrae_ls.runtime.api import CharacterAPI
 from avrae_ls.lsp.completions import hover_for_position
-from avrae_ls.config import AvraeLSConfig, VarSources
+from avrae_ls.config import AvraeLSConfig
 from avrae_ls.runtime.context import ContextData, ContextBuilder, GVarResolver
 from avrae_ls.lsp.signature_help import load_signatures
 
 
 def _ctx_with_vars() -> tuple[ContextData, GVarResolver]:
-    ctx = ContextData(vars=VarSources.from_data({"cvars": {"foo": 123}}))
+    ctx = ContextData(character={"cvars": {"foo": 123}})
     resolver = GVarResolver(AvraeLSConfig.default(Path(".")))
     resolver.reset({"g1": "hello"})
     return ctx, resolver

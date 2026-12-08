@@ -4,20 +4,22 @@ import pytest
 
 from avrae_ls.testing.alias_tests import AliasTestError, parse_alias_tests, run_alias_tests
 from avrae_ls.__main__ import _run_alias_tests, main
-from avrae_ls.config import AvraeLSConfig, ContextProfile, VarSources
+from avrae_ls.config import AvraeLSConfig, ContextProfile
 from avrae_ls.runtime.context import ContextBuilder
 from avrae_ls.runtime.runtime import InstructionBudget, MockExecutor
 
 
 def _profile_like(config: AvraeLSConfig, name: str, *, character_name: str, hp: str | None = None) -> ContextProfile:
     vars = config.profiles["default"].vars
-    if hp is not None:
-        vars = vars.merge(VarSources(cvars={"hp": hp}))
     return ContextProfile(
         name=name,
         ctx=dict(config.profiles["default"].ctx),
         combat=dict(config.profiles["default"].combat),
-        character={**config.profiles["default"].character, "name": character_name},
+        character={
+            **config.profiles["default"].character,
+            "name": character_name,
+            **({"max_hp": int(hp)} if hp is not None else {}),
+        },
         vars=vars,
         description="",
     )
@@ -347,7 +349,7 @@ def test_block_scalars_preserve_boundaries_and_following_tests(tmp_path, indicat
     test_path = tmp_path / "multi.aliastest"
     test_path.write_text(
         f"!multi\n---\n{indicator}\n  first\n  !init add 18\n  ---\n\n  last\n"
-        "---\nname: first\nvars:\n  cvars:\n    note: |\n      !inside metadata\n      ---\n"
+        "---\nname: first\nvars:\n  uvars:\n    note: |\n      !inside metadata\n      ---\n"
         "  !multi\n---\nhi\n"
     )
 
@@ -355,7 +357,7 @@ def test_block_scalars_preserve_boundaries_and_following_tests(tmp_path, indicat
     assert len(cases) == 2
     assert "!init add 18" in cases[0].expected
     assert "---" in cases[0].expected
-    assert cases[0].var_overrides == {"cvars": {"note": "!inside metadata\n---"}}
+    assert cases[0].var_overrides == {"uvars": {"note": "!inside metadata\n---"}}
     assert cases[1].expected == "hi"
 
 
@@ -583,7 +585,7 @@ async def test_alias_tests_allow_metadata_vars_override(tmp_path):
     alias_path = tmp_path / "hp.alias"
     alias_path.write_text("!alias hp echo <drac2>return get('hp')</drac2>")
     test_path = tmp_path / "test-hp.alias-test"
-    test_path.write_text('!hp\n---\n"99"\n---\nvars:\n  cvars:\n    hp: 99\n')
+    test_path.write_text('!hp\n---\n"99"\n---\ncharacter:\n  max_hp: 99\n')
 
     config = AvraeLSConfig.default(tmp_path)
     builder = ContextBuilder(config)
@@ -620,9 +622,7 @@ async def test_alias_tests_profile_overrides_still_apply_on_selected_profile(tmp
     alias_path = tmp_path / "who.alias"
     alias_path.write_text("!alias who echo <drac2>return f\"{character().name}|{get('hp')}\"</drac2>")
     test_path = tmp_path / "test-who.alias-test"
-    test_path.write_text(
-        "!who\n---\nTester|99\n---\nprofile: gm\nvars:\n  cvars:\n    hp: 99\ncharacter:\n  name: Tester\n"
-    )
+    test_path.write_text("!who\n---\nTester|99\n---\nprofile: gm\ncharacter:\n  max_hp: 99\n  name: Tester\n")
 
     config = AvraeLSConfig.default(tmp_path)
     config.profiles["gm"] = _profile_like(config, "gm", character_name="GM Hero", hp="7")
@@ -731,3 +731,17 @@ async def test_alias_tests_reuse_nested_gvar_fetches_across_profiles(monkeypatch
 
     assert all(result.passed for result in results)
     assert calls == ["remote"]
+
+
+@pytest.mark.asyncio
+async def test_alias_character_cvar_override_is_consistent_and_isolated(tmp_path):
+    (tmp_path / "pet.alias").write_text(
+        "!alias pet echo <drac2>return get('pet') + '|' + character().get_cvar('pet')</drac2>"
+    )
+    test_path = tmp_path / "pet.alias-test"
+    test_path.write_text("!pet\n---\ncat|cat\n---\ncharacter:\n  cvars:\n    pet: cat\n\n!pet\n---\nowl|owl\n")
+    config = AvraeLSConfig.default(tmp_path)
+    config.profiles["default"].character["cvars"]["pet"] = "owl"
+    results = await run_alias_tests(parse_alias_tests(test_path), ContextBuilder(config), MockExecutor())
+    assert [result.actual for result in results] == ["cat|cat", "owl|owl"]
+    assert all(result.passed for result in results)

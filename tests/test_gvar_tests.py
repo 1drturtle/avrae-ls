@@ -1,7 +1,7 @@
 import pytest
 
 from avrae_ls.__main__ import _format_value, _run_alias_tests
-from avrae_ls.config import AvraeLSConfig, ContextProfile, VarSources
+from avrae_ls.config import AvraeLSConfig, ContextProfile
 from avrae_ls.runtime.context import ContextBuilder
 from avrae_ls.runtime.runtime import InstructionBudget, MockExecutor
 from avrae_ls.testing.gvar_tests import GVarTestError, parse_gvar_tests, run_gvar_tests
@@ -9,13 +9,15 @@ from avrae_ls.testing.gvar_tests import GVarTestError, parse_gvar_tests, run_gva
 
 def _profile_like(config: AvraeLSConfig, name: str, *, character_name: str, hp: str | None = None) -> ContextProfile:
     vars = config.profiles["default"].vars
-    if hp is not None:
-        vars = vars.merge(VarSources(cvars={"hp": hp}))
     return ContextProfile(
         name=name,
         ctx=dict(config.profiles["default"].ctx),
         combat=dict(config.profiles["default"].combat),
-        character={**config.profiles["default"].character, "name": character_name},
+        character={
+            **config.profiles["default"].character,
+            "name": character_name,
+            **({"max_hp": int(hp)} if hp is not None else {}),
+        },
         vars=vars,
         description="",
     )
@@ -255,10 +257,8 @@ async def test_gvar_tests_allow_metadata_overrides(tmp_path):
         "- 99\n"
         "- Tester\n"
         "---\n"
-        "vars:\n"
-        "  cvars:\n"
-        "    hp: 99\n"
         "character:\n"
+        "  max_hp: 99\n"
         "  name: Tester\n"
     )
 
@@ -301,7 +301,7 @@ async def test_gvar_tests_profile_overrides_still_apply_on_selected_profile(tmp_
     gvar_path.write_text("answer = character().name\n")
     test_path = tmp_path / "ctxcheck.gvar-test"
     test_path.write_text(
-        'return [ctxcheck.answer, get("hp")]\n---\n- Tester\n- "99"\n---\nprofile: gm\nvars:\n  cvars:\n    hp: 99\ncharacter:\n  name: Tester\n'
+        'return [ctxcheck.answer, get("hp")]\n---\n- Tester\n- "99"\n---\nprofile: gm\ncharacter:\n  max_hp: 99\n  name: Tester\n'
     )
 
     config = AvraeLSConfig.default(tmp_path)
@@ -669,3 +669,33 @@ async def test_format_value_handles_draconic_safe_dict(tmp_path):
 
     assert result.error is None
     assert _format_value(result.value) == "items:\n- name: Smith"
+
+
+@pytest.mark.asyncio
+async def test_gvar_character_cvar_override_is_consistent_and_isolated(tmp_path):
+    (tmp_path / "petmodule.gvar").write_text("answer = 1\n")
+    test_path = tmp_path / "petmodule.gvar-test"
+    test_path.write_text(
+        "return [get('pet'), character().get_cvar('pet')]\n---\n- cat\n- cat\n---\ncharacter:\n  cvars:\n    pet: cat\n\nreturn [get('pet'), character().get_cvar('pet')]\n---\n- owl\n- owl\n"
+    )
+    config = AvraeLSConfig.default(tmp_path)
+    config.profiles["default"].character["cvars"]["pet"] = "owl"
+    results = await run_gvar_tests(parse_gvar_tests(test_path), ContextBuilder(config), MockExecutor())
+    assert [result.actual for result in results] == [["cat", "cat"], ["owl", "owl"]]
+    assert all(result.passed for result in results)
+
+
+@pytest.mark.asyncio
+async def test_legacy_test_cvars_warn_and_are_ignored(tmp_path, caplog):
+    (tmp_path / "legacy.gvar").write_text("answer = 1\n")
+    test_path = tmp_path / "legacy.gvar-test"
+    test_path.write_text(
+        "return [get('old_binding'), get('kept')]\n---\n- null\n- okay\n---\nvars:\n  cvars:\n    old_binding: ignored\n  uvars:\n    kept: okay\n"
+    )
+    result = (
+        await run_gvar_tests(
+            parse_gvar_tests(test_path), ContextBuilder(AvraeLSConfig.default(tmp_path)), MockExecutor()
+        )
+    )[0]
+    assert result.passed
+    assert str(test_path) in caplog.text and "character.cvars" in caplog.text

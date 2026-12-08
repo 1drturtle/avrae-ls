@@ -64,7 +64,7 @@ The language server reads a workspace-level `.avraels.json` file to shape diagno
         "saves": { "dex": 4 },
         "resistances": { "resist": [], "vuln": [], "immune": [], "neutral": [] },
         "consumables": { "Hit Dice": { "name": "Hit Dice", "value": 5, "max": 5, "reset_on": "long" } },
-        "cvars": { "favorite_enemy": "goblinoids", "fighting_style": "defense" },
+        "cvars": { "favorite_enemy": "goblinoids", "fighting_style": "defense", "role": "scout" },
         "coinpurse": { "gp": 47, "sp": 12, "cp": 34 },
         "max_hp": 44,
         "hp": 38,
@@ -74,7 +74,6 @@ The language server reads a workspace-level `.avraels.json` file to shape diagno
         "speed": 30
       },
       "vars": {
-        "cvars": { "me.role": "scout" },
         "uvars": { "party": ["Aelar", "Kerris", "Mythe"], "favored_enemy": "goblins" },
         "svars": { "campaign": "Emerald Enclave" }
       }
@@ -82,9 +81,7 @@ The language server reads a workspace-level `.avraels.json` file to shape diagno
     "gm": {
       "description": "DM view with admin vars and different alias prefix.",
       "ctx": { "prefix": ";" },
-      "vars": {
-        "cvars": { "me.role": "dm" }
-      }
+      "character": { "cvars": { "role": "dm" } }
     }
   },
   "defaultProfile": "default"
@@ -106,7 +103,6 @@ Place additional vars in any file referenced by `varFiles`. Local gvars here ove
 
 ```json
 {
-  "cvars": { "fav_weapon": "longsword" },
   "uvars": { "patron": "The Raven Queen" },
   "svars": {},
   "gvars": {
@@ -128,3 +124,7 @@ Place additional vars in any file referenced by `varFiles`. Local gvars here ove
 
 ## Defaults
 When no profiles are defined, the built-in `default` profile is fully populated with realistic sample `ctx`, `combat`, `character`, and vars to make hover/completion/runtime features work out of the box.
+
+### Migrating cvars
+
+Custom cvars belong in `profiles.<name>.character.cvars`. Move cvars from var files or `profiles.<name>.vars.cvars` there; removed entries are ignored with a warning. In test metadata, use `character.cvars` instead of `vars.cvars`. Built-in cvars such as `hp` come from character properties such as `max_hp`.

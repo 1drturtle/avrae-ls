@@ -624,7 +624,7 @@ async def test_cvar_uvar_helpers_return_strings(tmp_path):
 @pytest.mark.asyncio
 async def test_reference_helpers_available(tmp_path):
     executor = MockExecutor()
-    ctx = ContextData(vars=VarSources(cvars={"foo": 1}))
+    ctx = ContextData(character={"cvars": {"foo": 1}})
     resolver = _resolver(tmp_path)
     code = "\n".join(
         [
@@ -652,7 +652,7 @@ async def test_get_resolution_order(tmp_path):
     executor = MockExecutor()
     resolver = _resolver(tmp_path)
 
-    ctx = ContextData(vars=VarSources(cvars={"foo": "cvar"}, uvars={"foo": "uvar"}))
+    ctx = ContextData(character={"cvars": {"foo": "cvar"}}, vars=VarSources(uvars={"foo": "uvar"}))
     result = await executor.run("foo = 'local'\nget('foo')", ctx, resolver)
     assert result.error is None
     assert result.value == "local"
@@ -674,7 +674,7 @@ async def test_get_resolution_order(tmp_path):
 
 @pytest.mark.asyncio
 async def test_imported_module_uses_its_own_variable_scope(tmp_path):
-    ctx = ContextData(vars=VarSources(cvars={"proficiencyBonus": 3}, uvars={"setting": "yes"}))
+    ctx = ContextData(character={"stats": {"prof_bonus": 3}}, vars=VarSources(uvars={"setting": "yes"}))
     resolver = _resolver(tmp_path)
     resolver.seed(
         {

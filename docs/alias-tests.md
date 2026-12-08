@@ -199,11 +199,9 @@ For an embed, strict matching checks the entire preview dictionary: `title`, `de
 ---
 name: "simple-damage"
 profile: "gm"
-vars:
-  cvars:
-    hp: 12
 character:
   name: "Test Paladin"
+  max_hp: 12
   stats:
     strength: 18
 time: 1735689600
@@ -269,7 +267,7 @@ return helpers.answer + get('bonus')
 12
 ---
 name: "adds-bonus"
-vars:
+character:
   cvars:
     bonus: 7
 ```

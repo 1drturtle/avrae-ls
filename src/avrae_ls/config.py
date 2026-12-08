@@ -50,16 +50,19 @@ class AvraeServiceConfig:
 
 @dataclass
 class VarSources:
-    cvars: Dict[str, Any] = field(default_factory=dict)
     uvars: Dict[str, Any] = field(default_factory=dict)
     svars: Dict[str, Any] = field(default_factory=dict)
     gvars: Dict[str, Any] = field(default_factory=dict)
 
     @classmethod
-    def from_data(cls, data: Dict[str, Any] | None) -> "VarSources":
+    def from_data(cls, data: Dict[str, Any] | None, *, source: str = "variable configuration") -> "VarSources":
         data = data or {}
+        if "cvars" in data:
+            log.warning(
+                "%s: vars.cvars is no longer supported and was ignored; move custom cvars to profile character.cvars.",
+                source,
+            )
         return cls(
-            cvars=dict(data.get("cvars") or {}),
             uvars=dict(data.get("uvars") or {}),
             svars=dict(data.get("svars") or {}),
             gvars=dict(data.get("gvars") or {}),
@@ -72,18 +75,10 @@ class VarSources:
             return merged
 
         return VarSources(
-            cvars=_merge(self.cvars, other.cvars),
             uvars=_merge(self.uvars, other.uvars),
             svars=_merge(self.svars, other.svars),
             gvars=_merge(self.gvars, other.gvars),
         )
-
-    def to_initial_names(self) -> Dict[str, Any]:
-        names: Dict[str, Any] = {}
-        # Bind uvars first so cvars take precedence, matching Avrae's local > cvar > uvar lookup.
-        names.update(self.uvars)
-        names.update(self.cvars)
-        return names
 
 
 @dataclass
@@ -511,7 +506,7 @@ def load_config(
             ctx=_merge_mapping(source_profile.ctx, data.get("ctx") or {}),
             combat=_merge_mapping(source_profile.combat, data.get("combat") or {}),
             character=_merge_mapping(source_profile.character, data.get("character") or {}),
-            vars=source_profile.vars.merge(VarSources.from_data(data.get("vars"))),
+            vars=source_profile.vars.merge(VarSources.from_data(data.get("vars"), source=f"profile {name}")),
             description=str(data.get("description") or source_profile.description),
             time=profile_time,
         )

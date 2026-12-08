@@ -149,6 +149,13 @@ class ContextData:
     vars: VarSources = field(default_factory=VarSources)
     time: float | None = None
 
+    def initial_names(self) -> Dict[str, Any]:
+        names = dict(self.vars.uvars)
+        if self.character:
+            names.update(self.character.get("cvars") or {})
+            names.update(derive_character_cvars(self.character))
+        return names
+
 
 @dataclass(frozen=True)
 class _BaselineCacheEntry:
@@ -197,9 +204,7 @@ class ContextBuilder:
         combat = self._ensure_me_combatant(profile_combat, profile_character, profile_ctx.get("author"))
         sources: set[Path] = set()
         load_source = partial(self._load_gvar_source, dependencies=sources)
-        merged_vars = self._merge_character_cvars(
-            profile_character, self._load_var_files(load_source).merge(profile.vars)
-        )
+        merged_vars = self._load_var_files(load_source).merge(profile.vars)
         merged_vars.gvars = normalize_gvars(
             merged_vars.gvars,
             relative_to=self._config.workspace_root,
@@ -230,7 +235,6 @@ class ContextBuilder:
         if baseline is None:
             baseline = self.build_baseline(profile_name)
         vars_copy = VarSources(
-            cvars=dict(baseline.vars.cvars),
             uvars=dict(baseline.vars.uvars),
             svars=dict(baseline.vars.svars),
             gvars={
@@ -300,7 +304,7 @@ class ContextBuilder:
             data = _read_json_file(path)
             if data is None:
                 continue
-            parsed = VarSources.from_data(data)
+            parsed = VarSources.from_data(data, source=f"var file {path}")
             parsed.gvars = normalize_gvars(
                 parsed.gvars, relative_to=path.parent, source_label=path, load_source=load_source
             )
@@ -316,17 +320,6 @@ class ContextBuilder:
             except OSError:
                 sig.append((str(path), -1, -1))
         return tuple(sig)
-
-    def _merge_character_cvars(self, character: Dict[str, Any], vars: VarSources) -> VarSources:
-        merged = vars
-        char_cvars = character.get("cvars") or {}
-        if char_cvars:
-            merged = merged.merge(VarSources(cvars=dict(char_cvars)))
-
-        builtin_cvars = derive_character_cvars(character)
-        if builtin_cvars:
-            merged = merged.merge(VarSources(cvars=builtin_cvars))
-        return merged
 
     def _ensure_me_combatant(
         self,

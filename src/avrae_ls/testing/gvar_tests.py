@@ -214,7 +214,7 @@ async def run_gvar_test(
     if case.time is not None:
         ctx_data.time = case.time
     if case.var_overrides:
-        ctx_data.vars = ctx_data.vars.merge(VarSources.from_data(case.var_overrides))
+        ctx_data.vars = ctx_data.vars.merge(VarSources.from_data(case.var_overrides, source=f"test {case.path}"))
         ctx_data.vars.gvars = normalize_gvars(
             ctx_data.vars.gvars,
             relative_to=builder._config.workspace_root,

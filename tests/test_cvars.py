@@ -2,12 +2,12 @@ from pathlib import Path
 
 from avrae_ls.runtime.cvars import derive_character_cvars
 from avrae_ls.config import AvraeLSConfig, VarSources
-from avrae_ls.runtime.context import ContextBuilder
+from avrae_ls.runtime.context import ContextBuilder, ContextData
 
 
 def test_var_sources_scope_order():
-    sources = VarSources(cvars={"foo": "c"}, uvars={"foo": "u"}, svars={"server": "s"})
-    names = sources.to_initial_names()
+    ctx = ContextData(character={"cvars": {"foo": "c"}}, vars=VarSources(uvars={"foo": "u"}, svars={"server": "s"}))
+    names = ctx.initial_names()
     assert names["foo"] == "c"
     assert "server" not in names
 
@@ -61,9 +61,21 @@ def test_context_builder_binds_character_and_cvar_table(tmp_path: Path):
     cfg.profiles["default"].vars = VarSources.from_data({"uvars": {"timezone": "UTC"}, "svars": {"ignored": True}})
 
     ctx = ContextBuilder(cfg).build()
-    names = ctx.vars.to_initial_names()
+    names = ctx.initial_names()
 
     assert names["pet"] == "hawk"
     assert names["timezone"] == "UTC"
     assert names["strength"] == cfg.profiles["default"].character["stats"]["strength"]
     assert "ignored" not in names
+
+
+def test_character_names_derived_from_effective_character():
+    ctx = ContextData(
+        character={"max_hp": 25, "cvars": {"hp": "incorrect", "pet": "owl"}}, vars=VarSources(uvars={"pet": "cat"})
+    )
+    assert ctx.initial_names()["hp"] == 25
+    assert ctx.initial_names()["pet"] == "owl"
+    ctx.character["max_hp"] = 50
+    assert ctx.initial_names()["hp"] == 50
+    ctx.character = {}
+    assert ctx.initial_names() == {"pet": "cat"}

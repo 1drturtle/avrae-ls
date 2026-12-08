@@ -20,7 +20,7 @@ def _resolver(tmp_path):
 
 @pytest.mark.asyncio
 async def test_module_function_does_not_inherit_character_variables(tmp_path):
-    ctx = ContextData(vars=VarSources(cvars={"proficiencyBonus": 3}, uvars={"setting": "yes"}))
+    ctx = ContextData(character={"stats": {"prof_bonus": 3}}, vars=VarSources(uvars={"setting": "yes"}))
     code = "def foo():\n    return proficiencyBonus + setting"
     provider = _provider()
     module = await provider.analyze(code, ctx, _resolver(tmp_path), treat_as_module=True)

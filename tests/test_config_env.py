@@ -126,3 +126,28 @@ def test_load_config_testing_instruction_logging(tmp_path: Path):
     assert warnings == []
     assert cfg.testing.log_instruction_counts is True
     assert cfg.testing.log_loop_counts is True
+
+
+def test_legacy_cvars_warn_and_other_variables_still_load(tmp_path: Path, caplog):
+    from avrae_ls.runtime.context import ContextBuilder
+
+    (tmp_path / "vars.json").write_text(json.dumps({"cvars": {"old_file": "ignored"}, "uvars": {"file_user": "ok"}}))
+    _write_config(
+        tmp_path,
+        {
+            "varFiles": ["vars.json"],
+            "profiles": {
+                "default": {
+                    "vars": {"cvars": {"old_profile": "ignored"}, "uvars": {"profile_user": "ok"}},
+                    "character": {"cvars": {"pet": "owl"}},
+                }
+            },
+        },
+    )
+    config, _ = load_config(tmp_path)
+    ctx = ContextBuilder(config).build()
+    assert ctx.initial_names()["pet"] == "owl"
+    assert ctx.initial_names()["file_user"] == ctx.initial_names()["profile_user"] == "ok"
+    assert "old_file" not in ctx.initial_names() and "old_profile" not in ctx.initial_names()
+    assert "profile default" in caplog.text and "vars.json" in caplog.text
+    assert "character.cvars" in caplog.text
