@@ -18,7 +18,7 @@ install:
 	$(UV) tool install --force --no-cache --from . avrae-ls
 
 lint:
-	$(UV) run ruff check $(PY_SOURCES)
+	$(UV) run --extra dev ruff check .
 
 test:
 	$(UV) run pytest tests --cov=src
