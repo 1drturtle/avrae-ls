@@ -178,6 +178,19 @@ Add a second `---` to include metadata. Supported keys:
 - `vars`: per-test overrides for `cvars`, `uvars`, `svars`, and `gvars`. Gvar overrides can use inline strings, `{ value: ... }`, or `{ filePath: ... }`, and may include `scriptWritable: true`.
 - `character`: values merged into the mock character.
 - `time`: finite Unix-epoch timestamp to return from `time()` for this test. It overrides the selected profile's `time`; omit it to use that profile's setting (or the live clock).
+- `check_strict`: boolean, default `false`. When true, dictionaries must contain exactly the expected keys and lists must have exactly the expected length, recursively. String and regex matching rules remain the same; a blank expected section still skips output checking.
+
+For example, this gvar test fails if the returned dictionary has any key besides `a`:
+
+```yaml
+return {'a': 1, 'b': 2}
+---
+a: 1
+---
+check_strict: true
+```
+
+For an embed, strict matching checks the entire preview dictionary: `title`, `description`, `footer`, `thumbnail`, `image`, `color`, `timeout`, and `fields`. Unset values are `null` and fields default to an empty list. Each field contains `name`, `value`, and `inline`.
 
 ```
 !damage 5

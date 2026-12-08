@@ -42,6 +42,7 @@ class GVarTestCase:
     var_overrides: dict[str, Any] | None = None
     character_overrides: dict[str, Any] | None = None
     time: float | None = None
+    check_strict: bool = False
 
     @property
     def target_kind(self) -> str:
@@ -130,6 +131,7 @@ def parse_gvar_tests(path: Path) -> list[GVarTestCase]:
                 var_overrides=meta.var_overrides,
                 character_overrides=meta.character_overrides,
                 time=meta.time,
+                check_strict=meta.check_strict,
             )
         )
     return cases
@@ -273,7 +275,7 @@ async def run_gvar_test(
             loop_count=instruction_budget.loop_count,
         )
 
-    passed = value_matches(case.expected, result.value)
+    passed = value_matches(case.expected, result.value, strict=case.check_strict)
     details = None if passed else "Result did not match expected output"
     return GVarTestResult(
         case=case,

@@ -23,6 +23,7 @@ from avrae_ls.testing._common import (
     parse_expected_value,
     parse_test_metadata,
     scalar_matches,
+    value_matches,
 )
 
 log = logging.getLogger(__name__)
@@ -62,6 +63,7 @@ class AliasTestCase:
     var_overrides: dict[str, Any] | None = None
     character_overrides: dict[str, Any] | None = None
     time: float | None = None
+    check_strict: bool = False
 
     @property
     def target_kind(self) -> str:
@@ -167,6 +169,7 @@ def parse_alias_tests(path: Path) -> list[AliasTestCase]:
                 var_overrides=meta.var_overrides,
                 character_overrides=meta.character_overrides,
                 time=meta.time,
+                check_strict=meta.check_strict,
             )
         )
     return cases
@@ -337,11 +340,15 @@ async def run_alias_test(
     embed_dict = preview.embed.to_dict() if preview.embed else None
 
     if embed_dict is not None and isinstance(case.expected, dict):
-        passed = dict_matches(embed_dict, case.expected)
+        passed = dict_matches(embed_dict, case.expected, strict=case.check_strict)
         details = None if passed else "Embed preview did not match expected dictionary"
         actual_display = embed_dict
     else:
-        passed = scalar_matches(case.expected, actual)
+        passed = (
+            value_matches(case.expected, actual, strict=True)
+            if case.check_strict
+            else scalar_matches(case.expected, actual)
+        )
         details = None if passed else "Result did not match expected output"
         actual_display = actual
 

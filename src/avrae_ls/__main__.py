@@ -286,7 +286,7 @@ def _print_test_results(
             continue
         if res.details:
             print(f"  {res.details}")
-        expected_val, actual_val = _summarize_mismatch(res.case.expected, res.actual)
+        expected_val, actual_val = _summarize_mismatch(res.case.expected, res.actual, strict=res.case.check_strict)
         expected = _format_value(expected_val)
         actual = _format_value(actual_val)
         _print_labeled_value("Expected", expected)
@@ -301,8 +301,8 @@ def _print_test_results(
     print(f"{passed}/{total} tests passed")
 
 
-def _summarize_mismatch(expected: Any, actual: Any) -> tuple[Any, Any]:
-    diff = diff_mismatched_parts(expected, actual)
+def _summarize_mismatch(expected: Any, actual: Any, *, strict: bool = False) -> tuple[Any, Any]:
+    diff = diff_mismatched_parts(expected, actual, strict=strict)
     if diff is None:
         return expected, actual
     return diff

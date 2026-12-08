@@ -56,6 +56,7 @@ class TestMetadata:
     var_overrides: dict[str, Any] | None = None
     character_overrides: dict[str, Any] | None = None
     time: float | None = None
+    check_strict: bool = False
 
 
 def parse_expected_value(raw: str) -> Any:
@@ -77,6 +78,9 @@ def parse_test_metadata(raw: str, path_label: str) -> TestMetadata:
     profile = meta.get("profile")
     var_overrides = meta.get("vars")
     character_overrides = meta.get("character")
+    check_strict = meta.get("check_strict", False)
+    if not isinstance(check_strict, bool):
+        raise ValueError(f"{path_label} metadata key 'check_strict' must be a boolean")
     try:
         fixed_time = parse_fixed_time(meta.get("time"))
     except ValueError as exc:
@@ -87,6 +91,7 @@ def parse_test_metadata(raw: str, path_label: str) -> TestMetadata:
         var_overrides=var_overrides if isinstance(var_overrides, dict) else None,
         character_overrides=character_overrides if isinstance(character_overrides, dict) else None,
         time=fixed_time,
+        check_strict=check_strict,
     )
 
 
@@ -113,33 +118,35 @@ def scalar_matches(expected: Any, actual: Any) -> bool:
     return expected == actual
 
 
-def dict_matches(actual: dict[str, Any], expected: dict[str, Any]) -> bool:
+def dict_matches(actual: dict[str, Any], expected: dict[str, Any], *, strict: bool = False) -> bool:
+    if strict and actual.keys() != expected.keys():
+        return False
     for key, expected_val in expected.items():
         if key not in actual:
             return False
         actual_val = actual[key]
-        if not value_matches(expected_val, actual_val):
+        if not value_matches(expected_val, actual_val, strict=strict):
             return False
     return True
 
 
-def value_matches(expected: Any, actual: Any) -> bool:
+def value_matches(expected: Any, actual: Any, *, strict: bool = False) -> bool:
     if isinstance(expected, dict):
-        return isinstance(actual, dict) and dict_matches(actual, expected)
+        return isinstance(actual, dict) and dict_matches(actual, expected, strict=strict)
     if isinstance(expected, list):
         if not isinstance(actual, (list, UserList)) and not (
             isinstance(actual, Sequence) and not isinstance(actual, (str, bytes, bytearray))
         ):
             return False
         actual_items = list(actual)
-        if len(actual_items) < len(expected):
+        if len(actual_items) < len(expected) or (strict and len(actual_items) != len(expected)):
             return False
-        return all(value_matches(e, actual_items[idx]) for idx, e in enumerate(expected))
+        return all(value_matches(e, actual_items[idx], strict=strict) for idx, e in enumerate(expected))
     return scalar_matches(expected, actual)
 
 
-def diff_mismatched_parts(expected: Any, actual: Any) -> tuple[Any, Any] | None:
-    if value_matches(expected, actual):
+def diff_mismatched_parts(expected: Any, actual: Any, *, strict: bool = False) -> tuple[Any, Any] | None:
+    if value_matches(expected, actual, strict=strict):
         return None
 
     if isinstance(expected, dict) and isinstance(actual, dict):
@@ -150,9 +157,13 @@ def diff_mismatched_parts(expected: Any, actual: Any) -> tuple[Any, Any] | None:
                 expected_diff[key] = expected_val
                 actual_diff[key] = MISSING_VALUE
                 continue
-            sub_diff = diff_mismatched_parts(expected_val, actual[key])
+            sub_diff = diff_mismatched_parts(expected_val, actual[key], strict=strict)
             if sub_diff:
                 expected_diff[key], actual_diff[key] = sub_diff
+        if strict:
+            for key in actual.keys() - expected.keys():
+                expected_diff[key] = MISSING_VALUE
+                actual_diff[key] = actual[key]
         if expected_diff:
             return expected_diff, actual_diff
         return expected, actual
@@ -169,10 +180,14 @@ def diff_mismatched_parts(expected: Any, actual: Any) -> tuple[Any, Any] | None:
                 expected_list_diff.append(expected_val)
                 actual_list_diff.append(MISSING_VALUE)
                 continue
-            sub_diff = diff_mismatched_parts(expected_val, actual_items[idx])
+            sub_diff = diff_mismatched_parts(expected_val, actual_items[idx], strict=strict)
             if sub_diff:
                 expected_list_diff.append(sub_diff[0])
                 actual_list_diff.append(sub_diff[1])
+        if strict:
+            for item in actual_items[len(expected) :]:
+                expected_list_diff.append(MISSING_VALUE)
+                actual_list_diff.append(item)
         if expected_list_diff:
             return expected_list_diff, actual_list_diff
         return expected, actual

@@ -218,6 +218,32 @@ async def test_gvar_tests_support_regex_and_partial_structures(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_gvar_strict_matching_and_run_only(tmp_path):
+    (tmp_path / "stats.gvar").write_text("value = {'nested': [{'name': 'HP', 'extra': 1}, {'name': 'MP'}]}\n")
+    path = tmp_path / "stats.gvar-test"
+    path.write_text(
+        "return stats.value\n---\nnested:\n  - name: /H.*/\n---\nname: partial\n\n"
+        "return stats.value\n---\nnested:\n  - name: /H.*/\n---\ncheck_strict: true\n\n"
+        "return stats.value\n---\nnested:\n  - name: /H.*/\n    extra: 1\n  - name: MP\n"
+        "---\ncheck_strict: true\n\n"
+        "return stats.value\n---\n---\ncheck_strict: true\n"
+    )
+    config = AvraeLSConfig.default(tmp_path)
+    cases = parse_gvar_tests(path)
+    results = await run_gvar_tests(cases, ContextBuilder(config), MockExecutor(config.service))
+    assert [result.passed for result in results] == [True, False, True, True]
+    assert [case.check_strict for case in cases] == [False, True, True, True]
+
+
+def test_gvar_rejects_non_boolean_check_strict(tmp_path):
+    (tmp_path / "stats.gvar").write_text("value = 1\n")
+    path = tmp_path / "stats.gvar-test"
+    path.write_text('return stats.value\n---\n1\n---\ncheck_strict: "true"\n')
+    with pytest.raises(GVarTestError, match="check_strict.*boolean"):
+        parse_gvar_tests(path)
+
+
+@pytest.mark.asyncio
 async def test_gvar_tests_allow_metadata_overrides(tmp_path):
     gvar_path = tmp_path / "ctxcheck.gvar"
     gvar_path.write_text("answer = 5\n")
