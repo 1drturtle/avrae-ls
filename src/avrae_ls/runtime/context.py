@@ -27,7 +27,9 @@ class _GVarRecord(dict[str, Any]):
     """A normalized record whose source path is already canonical."""
 
     def copy(self) -> _GVarRecord:
-        return _GVarRecord(self)
+        record = _GVarRecord(self)
+        record[GVAR_VALUE_KEY] = _fast_clone(self[GVAR_VALUE_KEY])
+        return record
 
 
 @dataclass(frozen=True)
@@ -47,7 +49,7 @@ def _read_gvar_source(path: Path, *, cached_contents: dict[Path, _GVarSource] | 
         return _GVarSource(canonical_path, exc.with_traceback(None))
 
 
-def make_gvar_record(value: Any, *, script_writable: bool = False, source_path: Path | None = None) -> Dict[str, Any]:
+def make_gvar_record(value: Any, *, script_writable: bool = False, source_path: Path | None = None) -> _GVarRecord:
     record = _GVarRecord({GVAR_VALUE_KEY: value, GVAR_SCRIPT_WRITABLE_KEY: bool(script_writable)})
     if source_path is not None:
         record[GVAR_SOURCE_PATH_KEY] = str(source_path.resolve())
@@ -166,16 +168,17 @@ class _BaselineCacheEntry:
 class ContextBuilder:
     def __init__(self, config: AvraeLSConfig):
         self._config = config
-        self._gvar_resolver = GVarResolver(config)
+        self.remote_gvars = RemoteGVarCache(config)
         self._baseline_cache: dict[str, _BaselineCacheEntry] = {}
         self._manifest_signature: Tuple[tuple[str, int, int], ...] | None = None
         self._gvar_sources: dict[Path, _GVarSource] = {}
         self._gvar_contents: dict[Path, _GVarSource] = {}
         self._source_aliases: dict[Path, set[Path]] = {}
 
-    @property
-    def gvar_resolver(self) -> "GVarResolver":
-        return self._gvar_resolver
+    def create_resolver(self, context: ContextData) -> GVarResolver:
+        resolver = GVarResolver(self._config, self.remote_gvars)
+        resolver.seed(context.vars.gvars)
+        return resolver
 
     def build(self, profile_name: str | None = None) -> ContextData:
         baseline = self.build_baseline(profile_name)
@@ -242,7 +245,6 @@ class ContextBuilder:
                 for key, value in baseline.vars.gvars.items()
             },
         )
-        self._gvar_resolver.reset(vars_copy.gvars)
         ctx_data = ContextData(
             ctx=_fast_clone(baseline.ctx),
             combat=_fast_clone(baseline.combat),
@@ -396,65 +398,103 @@ class ContextBuilder:
         return combat
 
 
-class GVarResolver:
-    _CONCURRENCY = 5
+class RemoteGVarCache:
+    """Workspace-owned successful responses. Local values and writes never enter this cache."""
 
     def __init__(self, config: AvraeLSConfig):
         self._config = config
-        self._cache: Dict[str, Any] = {}
+        self._records: dict[str, _GVarRecord] = {}
+        self._generation = 0
+        self._pending: dict[str, asyncio.Task[None]] = {}
+        self._limit = asyncio.Semaphore(5)
 
-    def _silent_failure(self, key: str) -> bool:
-        if not self._config.silent_gvar_fetch:
-            return False
-        self._cache.setdefault(str(key), _SILENT_GVAR_FAILURE)
-        return True
+    def clear(self) -> None:
+        self._generation += 1
+        self._records.clear()
+        self._pending.clear()
 
-    def _silent_failure_many(self, keys: Iterable[str]) -> bool:
-        if not self._config.silent_gvar_fetch:
-            return False
-        for key in keys:
-            self._cache[str(key)] = None
-        return True
+    def get(self, key: str) -> dict[str, Any] | None:
+        record = self._records.get(key)
+        return record.copy() if record is not None else None
 
     def _request_target(self, key: str) -> tuple[str, dict[str, str]]:
         base_url = self._config.service.base_url.rstrip("/")
-        url = f"{base_url}/customizations/gvars/{key}"
-        headers = {"Authorization": str(self._config.service.token)}
-        return url, headers
+        return f"{base_url}/customizations/gvars/{key}", {"Authorization": str(self._config.service.token)}
 
-    def _handle_gvar_response(self, key: str, resp: httpx.Response, *, blocking: bool) -> bool:
-        prefix = "GVAR blocking fetch" if blocking else "GVAR fetch"
-        if resp.status_code != 200:
+    def _store(self, key: str, response: httpx.Response, generation: int) -> None:
+        if generation != self._generation:
+            return
+        if response.status_code != 200:
             if not self._config.silent_gvar_fetch:
-                log.warning(
-                    "%s returned %s for %s (body: %s)",
-                    prefix,
-                    resp.status_code,
-                    key,
-                    (resp.text or "").strip(),
-                )
-            return self._silent_failure(key)
-
-        value: Any = None
-        script_writable = False
-        try:
-            payload = resp.json()
-        except Exception:
-            payload = None
-
-        if isinstance(payload, dict) and "value" in payload:
-            value = payload["value"]
-            script_writable = bool(payload.get("script_writable", False))
-
-        if not blocking:
-            log.debug("GVAR fetch parsed value for %s (type=%s)", key, type(value).__name__)
-
-        if value is None:
+                log.warning("GVAR fetch returned %s for %s", response.status_code, key)
+            return
+        payload = response.json()
+        if not isinstance(payload, dict) or payload.get("value") is None:
             if not self._config.silent_gvar_fetch:
                 log.error("GVAR %s payload missing value", key)
-            return self._silent_failure(key)
-        self._cache[key] = make_gvar_record(value, script_writable=script_writable)
-        return True
+            return
+        self._records[key] = make_gvar_record(payload["value"], script_writable=bool(payload.get("script_writable")))
+
+    def fetch_blocking(self, key: str) -> None:
+        if key in self._records or not self._config.enable_gvar_fetch or not self._config.service.token:
+            return
+        url, headers = self._request_target(key)
+        generation = self._generation
+        try:
+            with httpx.Client(timeout=5) as client:
+                self._store(key, client.get(url, headers=headers), generation)
+        except Exception as exc:
+            if not self._config.silent_gvar_fetch:
+                log.error("GVAR fetch failed for %s: %s", key, exc)
+
+    async def _fetch(self, key: str, client: httpx.AsyncClient, generation: int) -> None:
+        try:
+            async with self._limit:
+                if generation != self._generation or key in self._records:
+                    return
+                url, headers = self._request_target(key)
+                self._store(key, await client.get(url, headers=headers), generation)
+        except Exception as exc:
+            if not self._config.silent_gvar_fetch:
+                log.error("GVAR fetch failed for %s: %s", key, exc)
+        finally:
+            if generation == self._generation:
+                self._pending.pop(key, None)
+
+    async def fetch_many(self, keys: list[str]) -> None:
+        if not self._config.enable_gvar_fetch or not self._config.service.token:
+            return
+        missing = [key for key in keys if key not in self._records]
+        if missing:
+            # The batch owns its HTTP client even if the requesting document is closed.
+            await asyncio.shield(self._batch(missing, self._generation))
+
+    async def _batch(self, keys: list[str], generation: int) -> None:
+        if generation != self._generation:
+            return
+        waiting = [self._pending[key] for key in keys if key in self._pending]
+        new = [key for key in keys if key not in self._pending and key not in self._records]
+        if new:
+            async with httpx.AsyncClient(timeout=5) as client:
+                if generation != self._generation:
+                    return
+                for key in new:
+                    if key not in self._pending and key not in self._records:
+                        self._pending[key] = asyncio.create_task(self._fetch(key, client, generation))
+                    if key in self._pending:
+                        waiting.append(self._pending[key])
+                await asyncio.gather(*waiting)
+                return
+        await asyncio.gather(*waiting)
+
+
+class GVarResolver:
+    """A single execution or editor view over shared remote data."""
+
+    def __init__(self, config: AvraeLSConfig, remote: RemoteGVarCache | None = None):
+        self._config = config
+        self._remote = remote or RemoteGVarCache(config)
+        self._cache: Dict[str, Any] = {}
 
     def reset(self, gvars: Dict[str, Any] | None = None) -> None:
         self.load_snapshot(gvars)
@@ -469,7 +509,7 @@ class GVarResolver:
             )
             if normalized is _SKIP_GVAR:
                 continue
-            self._cache[str(k)] = normalized
+            self._cache[str(k)] = normalized if isinstance(v, _GVarRecord) else copy.deepcopy(normalized)
 
     def get_local(self, key: str) -> Any:
         return gvar_value(self._cache.get(str(key)))
@@ -502,78 +542,34 @@ class GVarResolver:
         self._cache[str(key)] = record
         return record
 
+    def _resolve(self, key: str) -> bool:
+        # A local override may have arrived while the HTTP request was pending.
+        if key not in self._cache:
+            record = self._remote.get(key)
+            if record is not None:
+                self._cache[key] = record
+            elif self._config.silent_gvar_fetch:
+                self._cache[key] = _SILENT_GVAR_FAILURE
+        return key in self._cache
+
     async def ensure(self, key: str) -> bool:
-        key = str(key)
-        if key in self._cache:
-            log.debug("GVAR ensure cache hit for %s", key)
-            return True
-        return await self._fetch_remote(key)
+        return (await self.ensure_many([str(key)]))[str(key)]
 
     async def ensure_many(self, keys: Iterable[str]) -> Dict[str, bool]:
-        results: dict[str, bool] = {}
-        missing = [str(k) for k in keys if str(k) not in self._cache]
-        for key in keys:
-            results[str(key)] = str(key) in self._cache
-
-        if not missing:
-            return results
-        if not self._config.enable_gvar_fetch:
-            if not self._config.silent_gvar_fetch:
-                log.warning("GVAR fetch disabled; skipping %s", missing)
-            if self._silent_failure_many(missing):
-                for key in missing:
-                    results[key] = True
-            return results
-        if not self._config.service.token:
-            if not self._config.silent_gvar_fetch:
-                log.debug("GVAR fetch skipped for %s: no token configured", missing)
-            if self._silent_failure_many(missing):
-                for key in missing:
-                    results[key] = True
-            return results
-
-        sem = asyncio.Semaphore(self._CONCURRENCY)
-
-        async def _fetch(key: str, client: httpx.AsyncClient) -> None:
-            if key in self._cache:
-                results[key] = True
-                return
-            try:
-                ensured = await self._fetch_remote(key, client=client, sem=sem)
-            except Exception as exc:  # pragma: no cover - defensive
-                if not self._config.silent_gvar_fetch:
-                    log.error("GVAR fetch failed for %s: %s", key, exc)
-                ensured = self._silent_failure(key)
-            results[key] = ensured
-
-        async with httpx.AsyncClient(timeout=5) as client:
-            await asyncio.gather(*(_fetch(key, client) for key in missing))
-        return results
+        unique = dict.fromkeys(map(str, keys))
+        for key in unique:
+            if self._cache.get(key) is _SILENT_GVAR_FAILURE:
+                self.discard(key)
+        missing = [key for key in unique if key not in self._cache]
+        if missing:
+            await self._remote.fetch_many(missing)
+        return {key: self._resolve(key) for key in unique}
 
     def ensure_blocking(self, key: str) -> bool:
         key = str(key)
-        if key in self._cache:
-            log.debug("GVAR ensure_blocking cache hit for %s", key)
-            return True
-        if not self._config.enable_gvar_fetch:
-            if not self._config.silent_gvar_fetch:
-                log.warning("GVAR fetch disabled; skipping %s", key)
-            return self._silent_failure(key)
-        if not self._config.service.token:
-            if not self._config.silent_gvar_fetch:
-                log.debug("GVAR fetch skipped for %s: no token configured", key)
-            return self._silent_failure(key)
-
-        url, headers = self._request_target(key)
-        try:
-            log.debug("GVAR blocking fetch %s from %s", key, url)
-            with httpx.Client(timeout=5) as client:
-                resp = client.get(url, headers=headers)
-        except Exception as exc:
-            if not self._config.silent_gvar_fetch:
-                log.error("GVAR blocking fetch failed for %s: %s", key, exc)
-            return self._silent_failure(key)
-        return self._handle_gvar_response(key, resp, blocking=True)
+        if key not in self._cache:
+            self._remote.fetch_blocking(key)
+        return self._resolve(key)
 
     def snapshot(self) -> Dict[str, Any]:
         return {
@@ -590,52 +586,11 @@ class GVarResolver:
             self.seed(gvars)
 
     async def refresh(self, seed: Dict[str, Any] | None = None, keys: Iterable[str] | None = None) -> Dict[str, Any]:
+        self._remote.clear()
         self.reset(seed)
         if keys:
             await self.ensure_many(keys)
         return self.snapshot()
-
-    async def _fetch_remote(
-        self, key: str, client: httpx.AsyncClient | None = None, sem: asyncio.Semaphore | None = None
-    ) -> bool:
-        key = str(key)
-        if key in self._cache:
-            return True
-        if not self._config.enable_gvar_fetch:
-            return self._silent_failure(key)
-        if not self._config.service.token:
-            return self._silent_failure(key)
-
-        url, headers = self._request_target(key)
-
-        async def _do_request(session: httpx.AsyncClient) -> httpx.Response:
-            if sem:
-                async with sem:
-                    return await session.get(url, headers=headers)
-            return await session.get(url, headers=headers)
-
-        close_client = False
-        session = client
-        if session is None:
-            session = httpx.AsyncClient(timeout=5)
-            close_client = True
-
-        resp = None
-        try:
-            log.debug("GVAR fetching %s from %s", key, url)
-            resp = await _do_request(session)
-        except Exception as exc:
-            if not self._config.silent_gvar_fetch:
-                log.error("GVAR fetch failed for %s: %s", key, exc)
-        finally:
-            if close_client:
-                await session.aclose()
-        cached = self._cache.get(key)
-        if cached is not None and cached is not _SILENT_GVAR_FAILURE:
-            return True
-        if resp is None:
-            return self._silent_failure(key)
-        return self._handle_gvar_response(key, resp, blocking=False)
 
 
 def _read_json_file(path: Path) -> Dict[str, Any] | None:

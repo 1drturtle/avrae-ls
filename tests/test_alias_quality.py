@@ -177,7 +177,7 @@ def _hover_locations(source: str) -> list[tuple[str, int, int]]:
 async def test_valid_aliases_execute_cleanly_and_expose_hints(case: AliasQualityCase, tmp_path: Path):
     server, uri = _server_with_source(case, tmp_path)
     context = server.state.context_builder.build()
-    resolver = server.state.context_builder.gvar_resolver
+    resolver = server.state.context_builder.create_resolver(context)
 
     diagnostics = await server.state.diagnostics.analyze(case.source, context, resolver)
     assert not diagnostics, "\n".join(diagnostic.message for diagnostic in diagnostics)

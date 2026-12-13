@@ -53,24 +53,33 @@ class DiagnosticProvider:
             if plain is not None:
                 diagnostics.extend(plain)
                 return diagnostics
-            diagnostics.extend(
-                await self._analyze_code(source_ctx.prepared, ctx_data, gvar_resolver, treat_as_module=treat_as_module)
-            )
-            return diagnostics
+            diagnostics = self._analyze_code(source_ctx.prepared, ctx_data, treat_as_module=treat_as_module)
+        else:
+            bindings: set[str] = set()
+            for block in blocks:
+                block_diags = self._analyze_code(block.code, ctx_data, bindings, treat_as_module=treat_as_module)
+                diagnostics.extend(_shift_diagnostics(block_diags, block.line_offset, block.char_offset))
 
-        bindings: set[str] = set()
-        for block in blocks:
-            block_diags = await self._analyze_code(
-                block.code, ctx_data, gvar_resolver, bindings, treat_as_module=treat_as_module
-            )
-            diagnostics.extend(_shift_diagnostics(block_diags, block.line_offset, block.char_offset))
+        # Resolve all blocks together after the ordered binding walk. Keep the
+        # original position of each missing-GVAR diagnostic in the result.
+        candidates = {
+            index: diag.data["gvar"]
+            for index, diag in enumerate(diagnostics)
+            if diag.code == MISSING_GVAR_CODE and isinstance(diag.data, dict)
+        }
+        if candidates:
+            found = await gvar_resolver.ensure_many(dict.fromkeys(candidates.values()))
+            return [
+                diag
+                for index, diag in enumerate(diagnostics)
+                if index not in candidates or not found.get(candidates[index])
+            ]
         return diagnostics
 
-    async def _analyze_code(
+    def _analyze_code(
         self,
         code: str,
         ctx_data: ContextData,
-        gvar_resolver: GVarResolver,
         bindings: set[str] | None = None,
         *,
         treat_as_module: bool = False,
@@ -98,7 +107,7 @@ class DiagnosticProvider:
                 body, ctx_data, self._settings.semantic_level, bindings, treat_as_module=treat_as_module
             )
         )
-        diagnostics.extend(await _check_gvars(body, gvar_resolver, self._settings))
+        diagnostics.extend(_gvar_candidates(body, self._settings))
         diagnostics.extend(_check_imports(body, self._settings.semantic_level))
         diagnostics.extend(_check_call_args(body, self._builtin_signatures, self._settings.semantic_level))
         diagnostics.extend(_check_private_method_calls(body))
@@ -412,50 +421,34 @@ def _names_in_target(target: ast.AST) -> Set[str]:
     return set(collect_target_names([target]))
 
 
-async def _check_gvars(
+def _gvar_candidates(
     body: Sequence[ast.AST],
-    resolver: GVarResolver,
     settings: DiagnosticSettings,
 ) -> List[types.Diagnostic]:
-    diagnostics: list[types.Diagnostic] = []
-    seen: set[str] = set()
-
-    def _literal_value(node: ast.AST) -> str | None:
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            return node.value
-        if isinstance(node, ast.Str):
-            return node.s if isinstance(node.s, str) else None
-        return None
-
+    literals: dict[str, ast.AST] = {}
     for node in _iter_calls(body):
         if not isinstance(node.func, ast.Name):
             continue
-
-        async def _validate_gvar(arg_node: ast.AST):
-            gvar_id = _literal_value(arg_node)
-            if gvar_id is None or gvar_id in seen:
-                return
-            seen.add(gvar_id)
-            found_local = resolver.get_local(gvar_id)
-            ensured = found_local is not None or await resolver.ensure(gvar_id)
-            if not ensured:
-                diagnostics.append(
-                    _make_diagnostic(
-                        arg_node,
-                        f"Unknown gvar '{gvar_id}'",
-                        settings.semantic_level,
-                        code=MISSING_GVAR_CODE,
-                        data={"gvar": gvar_id},
-                    )
-                )
-
         if node.func.id in {"get_gvar", "set_gvar"}:
-            if node.args:
-                await _validate_gvar(node.args[0])
+            arguments = node.args[:1]
         elif node.func.id == "using":
-            for kw in node.keywords:
-                await _validate_gvar(kw.value)
-    return diagnostics
+            arguments = [kw.value for kw in node.keywords]
+        else:
+            continue
+        for arg in arguments:
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                literals.setdefault(arg.value, arg)
+
+    return [
+        _make_diagnostic(
+            arg,
+            f"Unknown gvar '{key}'",
+            settings.semantic_level,
+            code=MISSING_GVAR_CODE,
+            data={"gvar": key},
+        )
+        for key, arg in literals.items()
+    ]
 
 
 def _iter_calls(body: Sequence[ast.AST]) -> Iterable[ast.Call]:

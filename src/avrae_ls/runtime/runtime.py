@@ -47,7 +47,9 @@ class AliasException(Exception):
 
 
 try:
-    from avrae.aliasing.errors import FunctionRequiresCharacter  # type: ignore
+    from avrae.aliasing import errors as avrae_errors  # type: ignore
+
+    FunctionRequiresCharacter = avrae_errors.FunctionRequiresCharacter
 except Exception:  # pragma: no cover - fallback when avrae is unavailable
 
     class FunctionRequiresCharacter(Exception):
@@ -467,8 +469,7 @@ class MockExecutor:
             return ExecutionResult(stdout=buffer.getvalue()[output_start:], value=value, error=parse_error)
 
         if resolver:
-            await _ensure_literal_gvars(code_to_run, resolver)
-            await _ensure_nested_gvars(resolver)
+            await _ensure_literal_gvars(ast.Module(body=parsed, type_ignores=[]), resolver)
 
         exec_started = time.perf_counter()
         try:
@@ -884,68 +885,45 @@ def _wrap_draconic(code: str) -> tuple[str, int]:
     return wrapped, 1
 
 
-async def _ensure_literal_gvars(code: str, resolver: GVarResolver) -> None:
-    keys = _literal_gvars(code)
-    try:
-        await resolver.ensure_many(keys)
-    except Exception as exc:  # pragma: no cover - defensive
-        log.debug("Failed to prefetch gvars %s: %s", keys, exc)
-
-
-async def _ensure_nested_gvars(resolver: GVarResolver) -> None:
-    """Recursively prefetch gvars referenced by already-fetched gvar modules."""
+async def _ensure_literal_gvars(tree: ast.AST, resolver: GVarResolver) -> None:
+    # Only using() targets contain executable dependencies. Ordinary GVAR
+    # values may be arbitrary data and must not trigger speculative requests.
+    values, modules = _literal_gvars(tree)
     visited: set[str] = set()
-    while True:
-        snapshot = resolver.value_snapshot()
-        newly_fetched: set[str] = set()
-        for key, value in snapshot.items():
-            if key in visited:
-                continue
-            visited.add(key)
-            if not isinstance(value, str):
-                continue
-            for nested in _literal_gvars(value):
-                if nested in snapshot or nested in newly_fetched:
-                    continue
-                try:
-                    results = await resolver.ensure_many([nested])
-                except Exception as exc:  # pragma: no cover - defensive
-                    log.debug("Failed to prefetch nested gvar %s: %s", nested, exc)
-                    continue
-                if results.get(nested):
-                    newly_fetched.add(nested)
-        if not newly_fetched:
-            break
-
-
-def _literal_gvars(code: str) -> Set[str]:
-    try:
-        tree = ast.parse(code)
-    except SyntaxError:
-        wrapped, _ = _wrap_draconic(code)
+    while values or modules:
         try:
-            tree = ast.parse(wrapped)
-        except SyntaxError:
-            return set()
-
-    gvars: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-            if node.func.id == "get_gvar":
-                if not node.args:
+            await resolver.ensure_many(values | modules)
+        except Exception as exc:
+            log.debug("Failed to prefetch gvars: %s", exc)
+            return
+        current = modules - visited
+        visited.update(current)
+        values, modules = set(), set()
+        for key in current:
+            content = resolver.get_local(key)
+            if isinstance(content, str):
+                try:
+                    nested = ast.parse(content)
+                except SyntaxError:
+                    # The interpreter reports syntax errors when the module is imported.
                     continue
-                arg = node.args[0]
-                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-                    gvars.add(arg.value)
-                elif isinstance(arg, ast.Str):
-                    if isinstance(arg.s, str):
-                        gvars.add(arg.s)
-            elif node.func.id == "using":
-                for kw in node.keywords:
-                    val = kw.value
-                    if isinstance(val, ast.Constant) and isinstance(val.value, str):
-                        gvars.add(val.value)
-                    elif isinstance(val, ast.Str):
-                        if isinstance(val.s, str):
-                            gvars.add(val.s)
-    return gvars
+                nested_values, imports = _literal_gvars(nested)
+                values.update(nested_values)
+                modules.update(imports - visited)
+
+
+def _literal_gvars(tree: ast.AST) -> tuple[set[str], set[str]]:
+    values: set[str] = set()
+    modules: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+            continue
+        if node.func.id in {"get_gvar", "set_gvar"} and node.args:
+            arg = node.args[0]
+            if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                values.add(arg.value)
+        elif node.func.id == "using":
+            for kw in node.keywords:
+                if isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                    modules.add(kw.value.value)
+    return values, modules

@@ -1,4 +1,5 @@
 import pytest
+from lsprotocol import types
 
 from avrae_ls.config import AvraeLSConfig, DiagnosticSettings, VarSources
 from avrae_ls.runtime.context import ContextData, GVarResolver
@@ -41,7 +42,7 @@ async def test_reports_syntax_error(tmp_path):
 
     diags = await provider.analyze("if True print('hi')", ctx_data, resolver)
     assert diags
-    assert any(d.severity.value == 1 for d in diags)  # DiagnosticSeverity.Error
+    assert any(d.severity == types.DiagnosticSeverity.Error for d in diags)  # DiagnosticSeverity.Error
 
 
 @pytest.mark.asyncio
@@ -54,10 +55,10 @@ async def test_fetches_gvar_when_enabled(tmp_path):
             super().__init__(cfg)
             self.calls: list[str] = []
 
-        async def ensure(self, key: str) -> bool:
-            self.calls.append(str(key))
-            self._cache[str(key)] = f"fetched-{key}"
-            return True
+        async def ensure_many(self, keys):
+            self.calls.extend(keys)
+            self.seed({key: f"fetched-{key}" for key in keys})
+            return {key: True for key in keys}
 
     provider = _provider()
     resolver = _RecordingResolver(cfg)
@@ -268,7 +269,8 @@ async def test_template_bindings_are_shared(tmp_path):
     config = AvraeLSConfig.default(tmp_path)
     builder = ContextBuilder(config)
     provider = DiagnosticProvider(MockExecutor(), config.diagnostics)
-    diagnostics = await provider.analyze("echo <drac2>x=7</drac2>{{x}}", builder.build(), builder.gvar_resolver)
+    ctx_data = builder.build()
+    diagnostics = await provider.analyze("echo <drac2>x=7</drac2>{{x}}", ctx_data, builder.create_resolver(ctx_data))
     assert not diagnostics
 
 
@@ -295,8 +297,9 @@ async def test_unsupported_draconic_syntax(tmp_path, code, expected):
     config = AvraeLSConfig.default(tmp_path)
     builder = ContextBuilder(config)
     provider = DiagnosticProvider(MockExecutor(), config.diagnostics)
-    diagnostics = await provider.analyze(code, builder.build(), builder.gvar_resolver, treat_as_module=True)
-    assert any(expected in d.message and d.severity.value == 1 for d in diagnostics)
+    ctx_data = builder.build()
+    diagnostics = await provider.analyze(code, ctx_data, builder.create_resolver(ctx_data), treat_as_module=True)
+    assert any(expected in d.message and d.severity == types.DiagnosticSeverity.Error for d in diagnostics)
 
 
 @pytest.mark.asyncio
@@ -328,7 +331,8 @@ async def test_control_flow_name_analysis(tmp_path, code, undefined):
     config = AvraeLSConfig.default(tmp_path)
     builder = ContextBuilder(config)
     provider = DiagnosticProvider(MockExecutor(), config.diagnostics)
-    diagnostics = await provider.analyze(code, builder.build(), builder.gvar_resolver, treat_as_module=True)
+    ctx_data = builder.build()
+    diagnostics = await provider.analyze(code, ctx_data, builder.create_resolver(ctx_data), treat_as_module=True)
     assert any("'x' may be undefined" in d.message for d in diagnostics) is undefined
 
 
@@ -341,4 +345,5 @@ async def test_draconic_string_exception_handlers_are_valid(tmp_path):
     builder = ContextBuilder(config)
     provider = DiagnosticProvider(MockExecutor(), config.diagnostics)
     code = 'try:\n    1/0\nexcept ("ZeroDivisionError", "ValueError"):\n    pass'
-    assert not await provider.analyze(code, builder.build(), builder.gvar_resolver)
+    ctx_data = builder.build()
+    assert not await provider.analyze(code, ctx_data, builder.create_resolver(ctx_data))

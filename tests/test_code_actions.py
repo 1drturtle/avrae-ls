@@ -23,7 +23,7 @@ def test_wraps_document_in_drac2_block_when_missing():
         diagnostics=[],
     )
     actions = code_actions_for_document("x = 1", params, Path("."))
-    edits = [edit for action in actions for edit in (action.edit.changes or {}).get("file://test", [])]
+    edits = [edit for action in actions if action.edit for edit in (action.edit.changes or {}).get("file://test", [])]
     assert any("<drac2>" in edit.new_text and "x = 1" in edit.new_text for edit in edits)
 
 
@@ -36,7 +36,7 @@ def test_stub_variable_quick_fix():
     )
     params = _params(diag.range, [diag])
     actions = code_actions_for_document("x = 1\nfoo\n", params, Path("."))
-    edits = [edit for action in actions for edit in (action.edit.changes or {}).get("file://test", [])]
+    edits = [edit for action in actions if action.edit for edit in (action.edit.changes or {}).get("file://test", [])]
     assert any("foo = None" in edit.new_text for edit in edits)
 
 
@@ -49,7 +49,7 @@ def test_gvar_using_stub_quick_fix():
     )
     params = _params(diag.range, [diag])
     actions = code_actions_for_document("get_gvar('abc-123')\n", params, Path("."))
-    edits = [edit for action in actions for edit in (action.edit.changes or {}).get("file://test", [])]
+    edits = [edit for action in actions if action.edit for edit in (action.edit.changes or {}).get("file://test", [])]
     assert any('using(abc_123="abc-123")' in edit.new_text for edit in edits)
 
 
@@ -62,7 +62,7 @@ def test_import_rewrite_quick_fix():
     )
     params = _params(diag.range, [diag])
     actions = code_actions_for_document("import foo\n", params, Path("."))
-    edits = [edit for action in actions for edit in (action.edit.changes or {}).get("file://test", [])]
+    edits = [edit for action in actions if action.edit for edit in (action.edit.changes or {}).get("file://test", [])]
     assert any("using(foo" in edit.new_text for edit in edits)
 
 
@@ -108,7 +108,9 @@ async def test_code_action_round_trip_plain_text_stub_inserted_at_top():
     uri = "file:///plain.alias"
     server = _setup_server_with_doc(source, uri)
     ctx_data = server.state.context_builder.build()
-    diags = await server.state.diagnostics.analyze(source, ctx_data, server.state.context_builder.gvar_resolver)
+    diags = await server.state.diagnostics.analyze(
+        source, ctx_data, server.state.context_builder.create_resolver(ctx_data)
+    )
     diag = next(d for d in diags if d.code == UNDEFINED_NAME_CODE)
     params = types.CodeActionParams(
         text_document=types.TextDocumentIdentifier(uri=uri),
@@ -116,7 +118,7 @@ async def test_code_action_round_trip_plain_text_stub_inserted_at_top():
         context=types.CodeActionContext(diagnostics=diags),
     )
     actions = on_code_action(server, params)
-    edits = [edit for action in actions for edit in (action.edit.changes or {}).get(uri, [])]
+    edits = [edit for action in actions if action.edit for edit in (action.edit.changes or {}).get(uri, [])]
     updated = _apply_edits(source, edits)
     assert updated.splitlines()[0].startswith("foo = None")
 
@@ -135,7 +137,9 @@ async def test_code_action_round_trip_draconic_block_respects_offsets():
     uri = "file:///drac.alias"
     server = _setup_server_with_doc(source, uri)
     ctx_data = server.state.context_builder.build()
-    diags = await server.state.diagnostics.analyze(source, ctx_data, server.state.context_builder.gvar_resolver)
+    diags = await server.state.diagnostics.analyze(
+        source, ctx_data, server.state.context_builder.create_resolver(ctx_data)
+    )
     diag = next(d for d in diags if d.code == UNDEFINED_NAME_CODE)
     params = types.CodeActionParams(
         text_document=types.TextDocumentIdentifier(uri=uri),
@@ -143,7 +147,7 @@ async def test_code_action_round_trip_draconic_block_respects_offsets():
         context=types.CodeActionContext(diagnostics=diags),
     )
     actions = on_code_action(server, params)
-    edits = [edit for action in actions for edit in (action.edit.changes or {}).get(uri, [])]
+    edits = [edit for action in actions if action.edit for edit in (action.edit.changes or {}).get(uri, [])]
     updated = _apply_edits(source, edits)
     lines = updated.splitlines()
     assert lines[2].startswith("foo = None")

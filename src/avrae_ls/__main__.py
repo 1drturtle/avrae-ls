@@ -138,7 +138,7 @@ def _run_analysis(
     diagnostics = DiagnosticProvider(executor, config.diagnostics)
 
     source = path.read_text()
-    results = asyncio.run(diagnostics.analyze(source, ctx_data, builder.gvar_resolver))
+    results = asyncio.run(diagnostics.analyze(source, ctx_data, builder.create_resolver(ctx_data)))
     _print_diagnostics(path, results)
     return 1 if results else 0
 
@@ -171,7 +171,6 @@ def _run_alias_tests(
 
     builder = ContextBuilder(config)
     executor = MockExecutor(config.service)
-    shared_gvar_cache = dict(builder.build_baseline().vars.gvars)
 
     test_files = _discover_test_files_for_targets(target_list, patterns=RUN_TEST_PATTERNS)
     alias_cases = []
@@ -193,30 +192,9 @@ def _run_alias_tests(
         print(f"No alias or gvar tests found under {_format_test_targets(target_list)}")
         return 1 if parse_errors else 0
 
-    alias_results = (
-        asyncio.run(
-            run_alias_tests(
-                alias_cases,
-                builder,
-                executor,
-                suite_gvar_cache=shared_gvar_cache,
-            )
-        )
-        if alias_cases
-        else []
-    )
-    gvar_results = (
-        asyncio.run(
-            run_gvar_tests(
-                gvar_cases,
-                builder,
-                executor,
-                suite_gvar_cache=shared_gvar_cache,
-            )
-        )
-        if gvar_cases
-        else []
-    )
+    with asyncio.Runner() as runner:
+        alias_results = runner.run(run_alias_tests(alias_cases, builder, executor)) if alias_cases else []
+        gvar_results = runner.run(run_gvar_tests(gvar_cases, builder, executor)) if gvar_cases else []
     results = [*alias_results, *gvar_results]
     _print_test_results(
         results,

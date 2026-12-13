@@ -14,7 +14,6 @@ from avrae_ls.runtime.context import (
     GVarResolver,
 )
 from avrae_ls.lsp.server import AvraeLanguageServer, refresh_gvars
-from avrae_ls.testing._common import merge_new_gvars_into_suite_cache
 
 
 @pytest.mark.asyncio
@@ -122,16 +121,16 @@ async def test_silent_gvar_fetch_seeds_none_when_disabled():
     assert resolver.get_local("missing") is None
 
 
-def test_context_builder_resets_cached_gvars_per_build(tmp_path):
+def test_context_builder_isolates_resolvers(tmp_path):
     cfg = AvraeLSConfig.default(tmp_path)
     builder = ContextBuilder(cfg)
-    resolver = builder.gvar_resolver
+    resolver = builder.create_resolver(builder.build())
 
     resolver.seed({"cached": "value"})
-    builder.build()
-    builder.build("default")
+    other = builder.create_resolver(builder.build("default"))
 
-    assert resolver.get_local("cached") is None
+    assert resolver.get_local("cached") == "value"
+    assert other.get_local("cached") is None
 
 
 def test_gvar_resolver_snapshot_and_load_snapshot_are_isolated():
@@ -145,15 +144,6 @@ def test_gvar_resolver_snapshot_and_load_snapshot_are_isolated():
 
     assert resolver.get_local("a") == "mutated"
     assert resolver.snapshot() == {"a": {GVAR_VALUE_KEY: "mutated", GVAR_SCRIPT_WRITABLE_KEY: False}}
-
-
-def test_merge_new_gvars_into_suite_cache_only_adds_missing_keys():
-    suite_cache = {"seed": "x", "keep": "original"}
-    active_cache = {"seed": "x", "keep": "override", "new": "value", "local": "skip"}
-
-    merge_new_gvars_into_suite_cache(suite_cache, active_cache, exclude_keys={"local"})
-
-    assert suite_cache == {"seed": "x", "keep": "original", "new": "value"}
 
 
 @pytest.mark.asyncio
@@ -319,7 +309,7 @@ def test_context_builder_loads_gvar_from_file_path(tmp_path: Path):
         GVAR_SCRIPT_WRITABLE_KEY: False,
         GVAR_SOURCE_PATH_KEY: str(gvar_file_alt),
     }
-    assert builder.gvar_resolver.get_local("mod123") == "answer = 42\n"
+    assert builder.create_resolver(ctx).get_local("mod123") == "answer = 42\n"
 
 
 def test_context_builder_skips_missing_gvar_file_path(tmp_path: Path, caplog: pytest.LogCaptureFixture):
@@ -412,7 +402,7 @@ def test_context_builder_reuses_loaded_sources_until_individually_invalidated(tm
     resolutions.clear()
 
     context = builder.build()
-    resolver = builder.gvar_resolver
+    resolver = builder.create_resolver(context)
     resolver.load_snapshot(resolver.snapshot())
     resolver.seed(context.vars.gvars)
     resolver.set_value("duplicate", "mock write")

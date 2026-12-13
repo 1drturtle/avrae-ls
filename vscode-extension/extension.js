@@ -256,11 +256,6 @@ async function activate(context) {
         rawArgs: previewArgsState,
       },
     ];
-    try {
-      await refreshGvars();
-    } catch (err) {
-      vscode.window.showWarningMessage(`GVAR refresh failed: ${err}`);
-    }
     let result;
     try {
       result = await client.sendRequest("workspace/executeCommand", {

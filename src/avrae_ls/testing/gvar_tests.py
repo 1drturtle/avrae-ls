@@ -15,7 +15,6 @@ from avrae_ls.testing._common import (
     deep_merge_dicts,
     instruction_limit_message,
     loop_limit_message,
-    merge_new_gvars_into_suite_cache,
     parse_expected_value,
     parse_test_metadata,
     value_matches,
@@ -141,8 +140,6 @@ async def run_gvar_tests(
     cases: Iterable[GVarTestCase],
     builder: ContextBuilder,
     executor: MockExecutor,
-    *,
-    suite_gvar_cache: dict[str, Any] | None = None,
 ) -> list[GVarTestResult]:
     case_list = list(cases)
     gvar_sources: dict[Path, str] = {}
@@ -161,7 +158,6 @@ async def run_gvar_tests(
     baselines: dict[str | None, ContextData] = {}
     default_baseline = builder.build_baseline()
     baselines[None] = default_baseline
-    shared_gvar_cache = suite_gvar_cache if suite_gvar_cache is not None else dict(default_baseline.vars.gvars)
     results: list[GVarTestResult] = []
     for case in case_list:
         error = gvar_errors.get(case.gvar_path)
@@ -179,7 +175,6 @@ async def run_gvar_tests(
             executor,
             gvar_source=gvar_sources.get(case.gvar_path),
             base_context=baseline,
-            suite_gvar_cache=shared_gvar_cache,
         )
         results.append(result)
     return results
@@ -192,7 +187,6 @@ async def run_gvar_test(
     *,
     gvar_source: str | None = None,
     base_context: ContextData | None = None,
-    suite_gvar_cache: dict[str, Any] | None = None,
 ) -> GVarTestResult:
     if gvar_source is None:
         source_started = time.perf_counter()
@@ -222,25 +216,16 @@ async def run_gvar_test(
         )
     if case.character_overrides:
         ctx_data.character = deep_merge_dicts(ctx_data.character, case.character_overrides)
-    shared_gvar_cache = suite_gvar_cache if suite_gvar_cache is not None else dict(ctx_data.vars.gvars)
-    builder.gvar_resolver.load_snapshot(shared_gvar_cache)
-    builder.gvar_resolver.seed(ctx_data.vars.gvars)
-    local_only_gvars = set(ctx_data.vars.gvars.keys())
+    resolver = builder.create_resolver(ctx_data)
 
     collision = _reserved_name_collision(case.binding_name, executor, ctx_data)
     if collision is not None:
         return GVarTestResult(case=case, passed=False, actual=None, stdout="", error=collision)
 
-    builder.gvar_resolver.seed({case.gvar_name: gvar_source})
-    local_only_gvars.add(case.gvar_name)
+    resolver.seed({case.gvar_name: gvar_source})
     wrapped_code = _wrap_test_body(case.binding_name, case.gvar_name, case.body)
     instruction_budget = InstructionBudget()
-    result = await executor.run(wrapped_code, ctx_data, builder.gvar_resolver, instruction_budget)
-    merge_new_gvars_into_suite_cache(
-        shared_gvar_cache,
-        builder.gvar_resolver.snapshot(),
-        exclude_keys=local_only_gvars,
-    )
+    result = await executor.run(wrapped_code, ctx_data, resolver, instruction_budget)
     if result.error:
         error_line, error_col = _map_error_position(result.error, wrapper_lines=1)
         details = runtime_error_details(result.error)

@@ -120,7 +120,7 @@ class AvraeLanguageServer(LanguageServer):
             context_builder=context_builder,
             diagnostics=diagnostics,
             executor=executor,
-            module_resolver=GVarResolver(config),
+            module_resolver=GVarResolver(config, context_builder.remote_gvars),
             warnings=list(warnings),
         )
         self._workspace_root = root
@@ -342,7 +342,7 @@ def on_completion(server: AvraeLanguageServer, params: types.CompletionParams):
     ctx_data = server.state.context_builder.build()
     is_module = _is_alias_module_document(doc)
     suggestions = gather_suggestions(
-        ctx_data, server.state.context_builder.gvar_resolver, server._signatures, treat_as_module=is_module
+        ctx_data, server.state.context_builder.create_resolver(ctx_data), server._signatures, treat_as_module=is_module
     )
     source_ctx = build_source_context(doc.source, is_module)
     selected = code_for_position(source_ctx, params.position.line, params.position.character)
@@ -369,7 +369,7 @@ def on_hover(server: AvraeLanguageServer, params: types.HoverParams):
         rel_char,
         server._signatures,
         ctx_data,
-        server.state.context_builder.gvar_resolver,
+        server.state.context_builder.create_resolver(ctx_data),
         treat_as_module=is_module,
     )
 
@@ -415,7 +415,7 @@ async def run_alias(server: AvraeLanguageServer, *args: Any):
         text,
         server.state.executor,
         ctx_data,
-        server.state.context_builder.gvar_resolver,
+        server.state.context_builder.create_resolver(ctx_data),
         args=alias_args,
         raw_args=raw_alias_args,
     )
@@ -471,13 +471,12 @@ async def refresh_gvars(server: AvraeLanguageServer, *args: Any):
     # The editor-facing resolver owns the virtual GVAR documents and module
     # symbol cache. Rebuild it too, so Refresh GVARs cannot leave definitions
     # and virtual documents pointing at stale remote content.
-    state.module_resolver.reset(ctx_data.vars.gvars)
+    resolver = state.context_builder.create_resolver(ctx_data)
+    state.module_resolver = resolver
     state.module_gvars = ctx_data.vars.gvars
     state.module_profile = profile
     state.module_gvars_stale = False
-    snapshot = await state.context_builder.gvar_resolver.refresh(ctx_data.vars.gvars, keys)
-    if keys:
-        await state.current_module_resolver().ensure_many(keys)
+    snapshot = await resolver.refresh(ctx_data.vars.gvars, keys)
     return {"count": len(snapshot), "gvars": snapshot}
 
 
@@ -527,7 +526,7 @@ async def _publish_diagnostics(
     diags = await server.state.diagnostics.analyze(
         doc.source,
         ctx_data,
-        server.state.context_builder.gvar_resolver,
+        server.state.context_builder.create_resolver(ctx_data),
         treat_as_module=_is_alias_module_document(doc),
     )
     if extra:

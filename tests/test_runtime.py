@@ -241,17 +241,15 @@ async def test_gvar_writes_do_not_persist_across_fresh_execution(tmp_path):
     baseline = builder.build_baseline()
 
     ctx = builder.build_from_baseline(baseline)
-    builder.gvar_resolver.reset(ctx.vars.gvars)
-    result = await executor.run(
-        "gid = create_gvar('hello', True)\nset_gvar(gid, 'updated')\nreturn gid", ctx, builder.gvar_resolver
-    )
+    resolver = builder.create_resolver(ctx)
+    result = await executor.run("gid = create_gvar('hello', True)\nset_gvar(gid, 'updated')\nreturn gid", ctx, resolver)
     assert result.error is None
     gid = result.value
-    assert builder.gvar_resolver.get_local(gid) == "updated"
+    assert resolver.get_local(gid) == "updated"
 
     fresh = builder.build_from_baseline(baseline)
-    builder.gvar_resolver.reset(fresh.vars.gvars)
-    assert builder.gvar_resolver.get_local(gid) is None
+    resolver = builder.create_resolver(fresh)
+    assert resolver.get_local(gid) is None
 
 
 @pytest.mark.asyncio
@@ -701,7 +699,8 @@ async def test_verify_signature_cached(monkeypatch, tmp_path):
     calls: list[str] = []
 
     def _fake_post(url, json=None, headers=None, timeout=None):
-        calls.append(json.get("signature") if isinstance(json, dict) else None)
+        assert isinstance(json, dict) and isinstance(json.get("signature"), str)
+        calls.append(json["signature"])
         return httpx.Response(
             200,
             json={
@@ -838,7 +837,8 @@ async def test_verify_signature_does_not_retry(monkeypatch, tmp_path):
     calls: list[str] = []
 
     def _fake_post(url, json=None, headers=None, timeout=None):
-        calls.append(json.get("signature") if isinstance(json, dict) else "")
+        assert isinstance(json, dict) and isinstance(json.get("signature"), str)
+        calls.append(json["signature"])
         raise httpx.TimeoutException("network timeout")
 
     monkeypatch.setattr("avrae_ls.runtime.runtime.httpx.post", _fake_post)
@@ -932,7 +932,7 @@ async def test_character_cvars_do_not_persist_between_runs(tmp_path):
     executor = MockExecutor()
 
     ctx1 = builder.build()
-    resolver = builder.gvar_resolver
+    resolver = builder.create_resolver(ctx1)
 
     result1 = await executor.run("character().set_cvar('temp_cvar', 'value')\nget('temp_cvar')", ctx1, resolver)
     assert result1.error is None

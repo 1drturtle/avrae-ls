@@ -113,6 +113,12 @@ Place additional vars in any file referenced by `varFiles`. Local gvars here ove
 }
 ```
 
+## GVAR caching
+
+Diagnostics, module navigation, and previews share successful remote lookups for the workspace session. Editing, saving, running a preview, or changing profiles preserves the cache. Local files and profile overrides take precedence. Failed lookups can retry on the next request.
+
+Use **Refresh GVARs** after changing a remote value. Reloading workspace configuration or restarting the server also clears cached responses. Mock writes stay within one alias execution or test case, including its imported modules. CLI tests share remote responses only for the current invocation.
+
 ## Commands
 - `avrae.runAlias`: Execute the active alias with the current profile.
 - `avrae.reloadConfig`: Reload `.avraels.json` and rebuild the mock context.

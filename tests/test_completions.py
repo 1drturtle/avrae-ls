@@ -1,6 +1,8 @@
+from enum import Enum
 from pathlib import Path
 
 import pytest
+from lsprotocol import types
 
 from avrae_ls.lsp.completions import (
     completion_items_for_position,
@@ -80,10 +82,11 @@ def test_character_method_hover_shows_signature():
     cfg = AvraeLSConfig.default(Path("."))
     builder = ContextBuilder(cfg)
     ctx_data = builder.build()
-    resolver = builder.gvar_resolver
+    resolver = builder.create_resolver(ctx_data)
     code = "character().set_cvar"
     hover = hover_for_position(code, 0, code.index("set_cvar") + 2, {}, ctx_data, resolver)
     assert hover is not None
+    assert isinstance(hover.contents, types.MarkupContent)
     text = hover.contents.value
     assert "set_cvar(" in text
 
@@ -169,6 +172,7 @@ def test_float_call_infers_type_for_hover():
     code = "x = float()\nx"
     hover = hover_for_position(code, line=1, character=1, sigs={}, ctx_data=ctx_data, resolver=resolver)
     assert hover is not None
+    assert isinstance(hover.contents, types.MarkupContent)
     assert "float" in hover.contents.value
 
 
@@ -223,6 +227,7 @@ def test_comparison_infers_bool():
     resolver = GVarResolver(cfg)
     hover = hover_for_position(code, line=1, character=1, sigs={}, ctx_data=ctx_data, resolver=resolver)
     assert hover is not None
+    assert isinstance(hover.contents, types.MarkupContent)
     assert "bool" in hover.contents.value
 
 
@@ -323,6 +328,7 @@ def test_argparse_hover_shows_parsed_arguments_type():
     code = "args = argparse('one two')\nargs"
     hover = hover_for_position(code, line=1, character=len("args"), sigs={}, ctx_data=ctx_data, resolver=resolver)
     assert hover is not None
+    assert isinstance(hover.contents, types.MarkupContent)
     assert "ParsedArguments" in hover.contents.value
 
 
@@ -339,6 +345,7 @@ def test_parameter_annotation_infers_type():
         hover_code, line=1, character=len("    res"), sigs={}, ctx_data=ctx_data, resolver=resolver
     )
     assert hover is not None
+    assert isinstance(hover.contents, types.MarkupContent)
     assert "SimpleRollResult" in hover.contents.value
 
 
@@ -371,7 +378,7 @@ def test_top_level_symbols_complete_after_their_declaration():
     code = "def heal(target):\n    return target\nhea"
     items = completion_items_for_position(code, line=2, character=len("hea"), suggestions=[])
     item = next(item for item in items if item.label == "heal")
-    assert item.kind.name == "Function"
+    assert isinstance(item.kind, Enum) and item.kind.name == "Function"
 
 
 def test_plain_identifier_named_like_type_does_not_infer():
@@ -425,13 +432,14 @@ def test_safe_methods_evaluated_for_constant_bindings():
     cfg = AvraeLSConfig.default(Path("."))
     builder = ContextBuilder(cfg)
     ctx_data = builder.build()
-    resolver = builder.gvar_resolver
+    resolver = builder.create_resolver(ctx_data)
 
     resist_code = "val = character().resistances.is_resistant('fire')\nval"
     resist_hover = hover_for_position(
         resist_code, line=1, character=len("val"), sigs={}, ctx_data=ctx_data, resolver=resolver
     )
     assert resist_hover is not None
+    assert isinstance(resist_hover.contents, types.MarkupContent)
     assert "bool" in resist_hover.contents.value
 
     slots_code = "slots = character().spellbook.get_slots(1)\nslots"
@@ -439,4 +447,5 @@ def test_safe_methods_evaluated_for_constant_bindings():
         slots_code, line=1, character=len("slots"), sigs={}, ctx_data=ctx_data, resolver=resolver
     )
     assert slots_hover is not None
+    assert isinstance(slots_hover.contents, types.MarkupContent)
     assert "int" in slots_hover.contents.value
